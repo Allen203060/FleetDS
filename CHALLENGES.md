@@ -2,6 +2,20 @@
 
 This document records architectural challenges, significant bugs, root-cause analyses, and solutions encountered while building the Autonomous Multi-Agent Data Science Platform.
 
+## Challenge 3: CSV Parsing Removed Sentinel Evidence Before Profiling
+
+### The Bug / Challenge
+On 2026-11-24, the user reported 18 passing tests and one profiler failure. Two literal `N/A` values were expected to produce `sentinel_hits == 2`, but the profile reported zero sentinels and two nulls.
+
+### The Root Cause / Trade-off
+`pandas.read_csv` interprets common missing-value strings such as `N/A` as nulls by default. The profiler then calls `dropna()` before counting sentinel strings, so those original tokens have already disappeared. A raw-data profiler needs an explicit parsing policy to retain this evidence.
+
+### The Solution
+Prepared a manual replacement for `DataProfiler.load_csv_safely` using `keep_default_na=False` and `na_values=[""]` in both encoding paths. This preserves textual sentinels while counting empty CSV fields as nulls. Proposed regression coverage exercises UTF-8 and Latin-1 inputs containing both textual sentinels and an empty field.
+
+### Verification Status
+Fix and regression tests supplied in chat for manual application. A fresh test result is pending. Under this policy, textual sentinels contribute to sentinel counts, while empty fields contribute to null counts. Candidate sentinel values still require interpretation before cleaning.
+
 ---
 
 ## Challenge 1: Python Module Resolution & Test Discovery Failure (`pytest`)

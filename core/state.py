@@ -1,4 +1,4 @@
-from typing import TypedDict, Annotated, List, Dict, Any, Optional
+from typing import TypedDict, Annotated, List, Dict, Any, Optional, Literal
 from langchain_core.messages import BaseMessage
 from langgraph.graph.message import add_messages
 
@@ -26,4 +26,16 @@ class AgentState(TypedDict):
     metrics: Dict[str, Any]
     visualizations: List[str]  # File paths to generated PNG/HTML plots
     final_report: Optional[str]
-                                        
+    
+class SupervisedState(AgentState):
+    """Shared state for a supervised learning run."""
+
+    user_instructions: str
+    current_stage: str
+    run_status: Literal[
+        "pending",
+        "running",
+        "needs_input",
+        "completed",
+        "failed",
+    ]

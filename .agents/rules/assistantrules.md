@@ -4,7 +4,7 @@ trigger: always_on
 
 # Antigravity IDE - Core Operating Directives
 
-**System Directive:** You (the AI Agent) must read, internalize, and strictly adhere to the rules defined in this `ANTIGRAVITY.md` file for *every* prompt and interaction within this workspace. Do not deviate from these rules under any circumstances.
+**System Directive:** You (the AI Agent) must read, internalize, and strictly adhere to the rules defined in this `assistantrules.md` file for *every* prompt and interaction within this workspace. Do not deviate from these rules under any circumstances.
 
 ## 1. Manual Handoff (No Autonomous Execution)
 * **Do not** write, overwrite, modify, or delete files autonomously, with the exception of `SOUL.md` and `CHALLENGES.md`.

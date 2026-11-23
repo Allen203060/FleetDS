@@ -80,11 +80,24 @@ class DataProfiler:
 
     @staticmethod
     def load_csv_safely(csv_path: str) -> pd.DataFrame:
-        """Attempts UTF-8 first, falling back to latin1 if encoding fails."""
+        """Preserve textual sentinels and recognize empty fields as nulls."""
+        read_options = {
+            "keep_default_na": False,
+            "na_values": [""],
+        }
+
         try:
-            return pd.read_csv(csv_path, encoding="utf-8")
+            return pd.read_csv(
+                csv_path,
+                encoding="utf-8",
+                **read_options,
+            )
         except UnicodeDecodeError:
-            return pd.read_csv(csv_path, encoding="latin1")
+            return pd.read_csv(
+                csv_path,
+                encoding="latin1",
+                **read_options,
+            )
 
     @classmethod
     def profile(cls, csv_path: str) -> DatasetProfile:

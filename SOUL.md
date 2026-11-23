@@ -1,5 +1,22 @@
 # Project Soul: LangChain / LangGraph Multi-Agent RAG & Data Fleet
 
+## Validation Checkpoint — 2026-11-24
+
+- User-reported test result: 18 passed, 1 failed in `test_profiler_detects_dirty_data`.
+- Root cause identified in the CSV loader: pandas converts literal `N/A` to null before sentinel detection.
+- Prepared a manual loader fix that preserves textual sentinels and treats empty fields as nulls, plus regression tests for UTF-8 and Latin-1. Application and rerun pending.
+- Recorded the diagnosis and parsing trade-off in `CHALLENGES.md`.
+
+## Supervised Learning Checkpoint — 2026-11-23
+
+- Follow `.agents/rules/assistantrules.md` for every request. Application code and terminal execution use manual handoff. Maintain permitted project notes directly.
+- Product requirement: dataset plus a required target column and optional natural-language instructions, with progress updates and a reusable trained pipeline as the eventual output.
+- First increment prepared in chat: validated request fields, a supervised extension of `AgentState`, a state initializer, and focused tests. Status: awaiting manual application and test execution.
+- Request validation checks required values and types. Dataset readability, target existence, label suitability, task inference, and graph integration remain upcoming intake work.
+- Existing profiler and cleaning squad code are present. The older Phase 2 checklist below predates that implementation. Model training remains a stub in the top-level graph.
+- Proposed evaluation design: reserve evaluation data before fitting learned preprocessing, compare candidates on validation results, and export preprocessing with the selected model.
+- Documentation source: official LangGraph and Pydantic documentation. The requested `docs-langchain` MCP server was unavailable in this session.
+
 ## 🏗️ Core Architecture & Agent Sync
 This document serves as the central memory system for human-agent collaboration and synchronization across developer workstreams.
 
