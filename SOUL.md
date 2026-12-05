@@ -1,5 +1,13 @@
 # Project Soul: LangChain / LangGraph Multi-Agent RAG & Data Fleet
 
+## Supervised Preparation Checkpoint — 2026-12-01
+
+- Agreed workflow: validate dataset and target, choose a split, then isolate the holdout before cleaning, EDA, feature selection, or fitting preprocessing. Augmentation, when warranted, applies to training only.
+- Deliverables: cleaned dataset splits, EDA and decision report, and reusable fitted preprocessing. The optional natural-language prompt supplies business context and prediction-time constraints.
+- The orchestrator delegates bounded tasks to the coder. The reviewer accepts results, requests a retry, or returns the task for replanning. Terminal progress reflects recorded outcomes. Explain consequential decisions before asking the user; skip an optional change if uncertainty remains and pause when a valid run requires their answer.
+- A separate question workflow can inspect approved training snapshots and recorded evidence, run read-only checks, and route requests for changes to the orchestrator.
+- First manual handoff: a CSV split stage, terminal entry point, and focused tests. Delivery is in chat. Application and execution remain pending.
+
 ## Validation Checkpoint — 2026-11-24
 
 - User-reported test result: 18 passed, 1 failed in `test_profiler_detects_dirty_data`.

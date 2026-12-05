@@ -2,9 +2,10 @@
 /graft/
 __pycache__/
 *.pyc
+.pytest_cache/
+.venv/
 .env
 data/*.csv
 *.pkl
 *.png
-.
 .agents/
