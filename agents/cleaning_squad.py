@@ -137,11 +137,16 @@ class ReviewerVerdict(BaseModel):
     feedback: str = Field(description="Concise justification if passed, or exact fix instructions if rejected.")
 
 
-# ---------------------------------------------------------------------------
-# 4. Helper: Initialize Gemini LLM via Central AppConfig
-# ---------------------------------------------------------------------------
 def _get_llm(temperature: float = 0.0) -> ChatGoogleGenerativeAI:
     AppConfig.validate()
+    if AppConfig.USE_VERTEXAI:
+        return ChatGoogleGenerativeAI(
+            model=AppConfig.DEFAULT_MODEL,
+            temperature=temperature,
+            vertexai=True,
+            project=AppConfig.GCP_PROJECT_ID,
+            location=AppConfig.GCP_LOCATION,
+        )
     os.environ["GOOGLE_API_KEY"] = AppConfig.GOOGLE_API_KEY
     return ChatGoogleGenerativeAI(model=AppConfig.DEFAULT_MODEL, temperature=temperature)
 
@@ -181,17 +186,23 @@ def reviewer_plan_node(state: CleaningSquadState) -> dict:
     step_spec = CHECKLIST_BY_ID[next_step_id]
     llm = _get_llm(temperature=0.0).with_structured_output(ReviewerDirective)
 
-    prompt = (
-        f"You are the Lead Data Scientist reviewing a dataset for Step '{step_spec['title']}'.\n"
+    system_prompt = (
+        "You are the Lead Data Scientist reviewing a dataset cleaning step. "
+        "Decide if the dataset already passes this step's Evaluation Gate (already_clean=True), "
+        "or issue crisp, specific column-level instructions for the Coder Agent."
+    )
+    user_prompt = (
+        f"Step: '{step_spec['title']}'\n"
         f"Target Column (do NOT impute or drop silently): {state.get('target_column') or 'Not specified'}\n\n"
         f"### Step Rules:\n{step_spec['rules']}\n\n"
         f"### Evaluation Gate:\n{step_spec['eval_gate']}\n\n"
         f"### Current Dataset X-Ray:\n{before_profile}\n\n"
-        f"### Previous Rejection Feedback (if retrying):\n{state.get('reviewer_feedback') or 'None'}\n\n"
-        "Decide if the dataset already passes this step's Evaluation Gate (already_clean=True), "
-        "or issue crisp, specific column-level instructions for the Coder Agent."
+        f"### Previous Rejection Feedback (if retrying):\n{state.get('reviewer_feedback') or 'None'}"
     )
-    decision: ReviewerDirective = llm.invoke([SystemMessage(content=prompt)])
+    decision: ReviewerDirective = llm.invoke([
+        SystemMessage(content=system_prompt),
+        HumanMessage(content=user_prompt),
+    ])
 
     if decision.already_clean:
         checklist[next_step_id] = "passed"
@@ -299,15 +310,22 @@ def reviewer_eval_node(state: CleaningSquadState) -> dict:
     step_spec = CHECKLIST_BY_ID[step_id]
     llm = _get_llm(temperature=0.0).with_structured_output(ReviewerVerdict)
 
-    prompt = (
-        f"You are the Lead Data Scientist auditing Step '{step_spec['title']}'.\n"
+    system_prompt = (
+        "You are the Lead Data Scientist auditing a data cleaning step. "
+        "Compare BEFORE vs AFTER carefully and determine if the script satisfied "
+        "the Evaluation Gate without accidental data destruction."
+    )
+    user_prompt = (
+        f"Step: '{step_spec['title']}'\n"
         f"### Evaluation Gate:\n{step_spec['eval_gate']}\n\n"
         f"### BEFORE X-Ray:\n{state['before_profile']}\n\n"
         f"### AFTER X-Ray:\n{state['after_profile']}\n\n"
-        f"### Script Stdout:\n{state['execution_stdout']}\n\n"
-        "Compare BEFORE vs AFTER carefully. Did the script satisfy the Evaluation Gate without accidental data destruction?"
+        f"### Script Stdout:\n{state['execution_stdout']}"
     )
-    verdict: ReviewerVerdict = llm.invoke([SystemMessage(content=prompt)])
+    verdict: ReviewerVerdict = llm.invoke([
+        SystemMessage(content=system_prompt),
+        HumanMessage(content=user_prompt),
+    ])
 
     checklist = dict(state["checklist"])
     step_attempts = dict(state["step_attempts"])

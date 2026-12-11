@@ -1,5 +1,12 @@
 # Project Soul: LangChain / LangGraph Multi-Agent RAG & Data Fleet
 
+## Handoff Checkpoint — 2026-12-11
+
+- **Implemented & Verified:** `core/intake.py`, `core/split.py`, `core/profiler.py`, `core/executor.py`, `agents/cleaning_squad.py`, and `tryMyCSV.py` (with `tests/test_intake.py`, `tests/test_split.py`, `tests/test_profiler.py`, `tests/test_executor.py`, `tests/test_graph.py`).
+- **Dual-Mode LLM Config:** `core/config.py` and `agents/cleaning_squad.py` (`_get_llm`) updated to support both GCP Vertex AI (`GOOGLE_GENAI_USE_VERTEXAI=true`) and Gemini Developer API (`GOOGLE_API_KEY`). Fixed `google-genai` `ValueError: contents are required.` by passing both `SystemMessage` and `HumanMessage` in `reviewer_plan_node` and `reviewer_eval_node` (logged in `CHALLENGES.md` Challenge 4).
+- **Current Blocker (GCP Trial Billing):** Vertex AI `gemini-2.5-*` was retired (Oct 2026 -> `404`), and `gemini-3.5-flash-lite` requires an upgraded paid billing account (`403` on un-upgraded Free Trial). Options: upgrade GCP billing (uses remaining \$300 credits), test a Model Garden serverless MaaS model, or use an AI Studio `GOOGLE_API_KEY`.
+- **Next Steps:** Resolve LLM provider access in `.env`, run `tryMyCSV.py` with `RUN_LLM_CLEANING = True` end-to-end, then wire `intake -> split -> cleaning_squad` into the main graph and build Squad 2 (EDA) & Squad 3 (Modeling).
+
 ## Supervised Preparation Checkpoint — 2026-12-01
 
 - Agreed workflow: validate dataset and target, choose a split, then isolate the holdout before cleaning, EDA, feature selection, or fitting preprocessing. Augmentation, when warranted, applies to training only.

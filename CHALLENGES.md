@@ -2,6 +2,25 @@
 
 This document records architectural challenges, significant bugs, root-cause analyses, and solutions encountered while building the Autonomous Multi-Agent Data Science Platform.
 
+## Challenge 4: `ValueError: contents are required.` in `langchain-google-genai` / `google-genai` SDK
+
+### The Bug / Challenge
+When running `cleaning_squad.py` against Vertex AI (`gemini-2.5-flash-lite`), `reviewer_plan_node` crashed with:
+```text
+File ".../google/genai/_transformers.py", line 477, in t_contents
+    raise ValueError('contents are required.')
+ValueError: contents are required.
+During task with name 'reviewer_plan'
+```
+
+### The Root Cause / Trade-off
+In `langchain-google-genai` 4.x (backed by the unified `google-genai` SDK), `SystemMessage` objects are extracted into `config.system_instruction`, while `HumanMessage` / `AIMessage` objects populate the `contents` array. Calling `llm.invoke([SystemMessage(content=prompt)])` without at least one `HumanMessage` leaves `contents` empty, which `google.genai` rejects.
+
+### The Solution
+Updated both `reviewer_plan_node` and `reviewer_eval_node` in `agents/cleaning_squad.py` to pass `[SystemMessage(content=...), HumanMessage(content=...)]`, separating the static Lead Data Scientist role instruction (`SystemMessage`) from the dynamic dataset X-Ray and evaluation payload (`HumanMessage`).
+
+---
+
 ## Challenge 3: CSV Parsing Removed Sentinel Evidence Before Profiling
 
 ### The Bug / Challenge

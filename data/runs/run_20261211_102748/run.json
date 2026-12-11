@@ -1,0 +1,13 @@
+{
+  "raw_data_path": "/home/allen20306/allen/fleetDS/data/my_dataset.csv",
+  "target_column": "churned",
+  "user_instructions": "Clean training data for supervised modeling.",
+  "strategy": "random",
+  "split_column": null,
+  "time_cutoff": null,
+  "requested_holdout_fraction": 0.2,
+  "train_rows": 196,
+  "holdout_rows": 49,
+  "train_path": "/home/allen20306/allen/fleetDS/data/runs/run_20261211_102748/train.csv",
+  "holdout_path": "/home/allen20306/allen/fleetDS/data/runs/run_20261211_102748/holdout.csv"
+}
