@@ -1,6 +1,10 @@
 import os
 import shutil
 import pandas as pd
+import argparse
+import json
+import tempfile
+from pathlib import Path
 from core.config import AppConfig
 from core.profiler import DataProfiler
 from agents.cleaning_squad import CLEANING_CHECKLIST, build_cleaning_squad_graph
@@ -21,14 +25,43 @@ def create_messy_dataset(path: str):
 
 
 def main():
-    raw_path = os.path.join(AppConfig.DATA_DIR, "messy_sales.csv")
-    working_dir = os.path.join(AppConfig.DATA_DIR, "cleaning_workspace")
-    os.makedirs(working_dir, exist_ok=True)
+    parser = argparse.ArgumentParser(
+        description="Run the cleaning demo or clean an existing supervised split."
+    )
+    parser.add_argument(
+        "--run-dir",
+        type=Path,
+        help="Folder containing train.csv and run.json from run_supervised.py",
+    )
+    args = parser.parse_args()
+
+    if args.run_dir is None:
+        raw_path = os.path.join(AppConfig.DATA_DIR, "messy_sales.csv")
+        working_dir = os.path.join(AppConfig.DATA_DIR, "cleaning_workspace")
+        os.makedirs(working_dir, exist_ok=True)
+        create_messy_dataset(raw_path)
+        target_column = "Churned"
+    else:
+        run_dir = args.run_dir.expanduser().resolve()
+        train_path = run_dir / "train.csv"
+
+        if not train_path.is_file():
+            parser.error(f"Could not find the training split at {train_path}")
+
+        try:
+            manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+            target_column = manifest["target_column"]
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            parser.error(f"Could not read the target from run.json: {error}")
+
+        if not isinstance(target_column, str) or not target_column.strip():
+            parser.error("run.json must contain a non-empty target_column")
+
+        raw_path = str(train_path)
+        working_dir = tempfile.mkdtemp(prefix="cleaning-", dir=run_dir)
 
     last_approved = os.path.join(working_dir, "approved_snapshot.csv")
     candidate = os.path.join(working_dir, "candidate_snapshot.csv")
-
-    create_messy_dataset(raw_path)
     shutil.copyfile(raw_path, last_approved)
 
     print("\n=== INITIAL RAW DATASET X-RAY ===")
@@ -40,7 +73,7 @@ def main():
         "raw_data_path": raw_path,
         "last_approved_path": last_approved,
         "candidate_path": candidate,
-        "target_column": "churned",
+        "target_column": target_column,        
         "checklist": {item["id"]: "pending" for item in CLEANING_CHECKLIST},
         "current_step": "",
         "step_attempts": {},
@@ -67,6 +100,7 @@ def main():
 
     print("\n=== FINAL CLEANED DATASET X-RAY ===")
     print(DataProfiler.profile(last_approved).to_markdown())
+    print(f"\nLast approved CSV: {last_approved}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,13 @@
+{
+  "raw_data_path": "C:\\Users\\vicky\\OneDrive\\Desktop\\FleetDS\\FleetDS\\data\\fleetds_smoke_input.csv",
+  "target_column": "Churned",
+  "user_instructions": null,
+  "strategy": "random",
+  "split_column": null,
+  "time_cutoff": null,
+  "requested_holdout_fraction": 0.2,
+  "train_rows": 8,
+  "holdout_rows": 2,
+  "train_path": "C:\\Users\\vicky\\OneDrive\\Desktop\\FleetDS\\FleetDS\\runs\\churn-01\\train.csv",
+  "holdout_path": "C:\\Users\\vicky\\OneDrive\\Desktop\\FleetDS\\FleetDS\\runs\\churn-01\\holdout.csv"
+}

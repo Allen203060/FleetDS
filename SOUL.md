@@ -1,5 +1,12 @@
 # Project Soul: LangChain / LangGraph Multi-Agent RAG & Data Fleet
 
+## Supervised Workflow Audit — 2026-12-06
+
+- The supervised CLI validates the CSV and target header, then writes raw `train.csv`, `holdout.csv`, and `run.json` using a caller-selected split. It stops after exporting the split.
+- The deterministic profiler and six-step cleaning graph run through a separate synthetic-data demo. The cleaning graph already supports candidate review and bounded retries. The top-level graph still invokes the Explorer and Modeler stubs.
+- Proposed next milestone: connect the training partition to the cleaning loop with target-preservation checks and keep the holdout outside agent execution. Then add targeted EDA and reusable preprocessing fitted on training data.
+- Runtime verification is pending. The Python interpreter available for this audit did not have `pytest`.
+
 ## Supervised Preparation Checkpoint — 2026-12-01
 
 - Agreed workflow: validate dataset and target, choose a split, then isolate the holdout before cleaning, EDA, feature selection, or fitting preprocessing. Augmentation, when warranted, applies to training only.

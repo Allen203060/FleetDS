@@ -4,7 +4,7 @@ import operator
 from typing import Annotated, Dict, List, Optional, TypedDict
 from pydantic import BaseModel, Field
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
@@ -191,7 +191,7 @@ def reviewer_plan_node(state: CleaningSquadState) -> dict:
         "Decide if the dataset already passes this step's Evaluation Gate (already_clean=True), "
         "or issue crisp, specific column-level instructions for the Coder Agent."
     )
-    decision: ReviewerDirective = llm.invoke([SystemMessage(content=prompt)])
+    decision: ReviewerDirective = llm.invoke([HumanMessage(content=prompt)])
 
     if decision.already_clean:
         checklist[next_step_id] = "passed"
@@ -307,7 +307,7 @@ def reviewer_eval_node(state: CleaningSquadState) -> dict:
         f"### Script Stdout:\n{state['execution_stdout']}\n\n"
         "Compare BEFORE vs AFTER carefully. Did the script satisfy the Evaluation Gate without accidental data destruction?"
     )
-    verdict: ReviewerVerdict = llm.invoke([SystemMessage(content=prompt)])
+    verdict: ReviewerVerdict = llm.invoke([HumanMessage(content=prompt)])
 
     checklist = dict(state["checklist"])
     step_attempts = dict(state["step_attempts"])

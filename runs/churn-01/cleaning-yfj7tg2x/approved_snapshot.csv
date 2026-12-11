@@ -1,0 +1,9 @@
+CustomerAge,MonthlySpend,Category,Churned
+28,"$1,200.50",Electronics,0
+42,$450.25,Home,0
+29,?,Home,0
+31,$710.00,Clothing,1
+38,$300.00,Clothing,0
+45,$950.00,Electronics,1
+33,$625.00,Home,0
+51,$750.00,Grocery,1
