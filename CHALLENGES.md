@@ -2,6 +2,61 @@
 
 This document records architectural challenges, significant bugs, root-cause analyses, and solutions encountered while building the Autonomous Multi-Agent Data Science Platform.
 
+## Challenge 7: CSV Dtype Reload Trap, Pydantic Field Ordering & Hallucinated `already_clean`
+
+### The Bug / Challenge
+In `run_20261211_124234`:
+1. Step `2_type_recovery` failed all 3 attempts (`skipped_max_retries`) because `reviewer_eval_node` repeatedly rejected `signup_date` for having dtype `str` instead of `datetime64`.
+2. In Step `5_missing_values` attempt 2, `reviewer_eval_node` wrote *"All evaluation gates passed successfully"* inside `feedback` yet still returned `passed=False`, and on the next `reviewer_plan_node` turn hallucinated `already_clean=True`—marking Step 5 `passed` while `plan_status [CONSTANT]` remained in `train_approved.csv`.
+
+### The Root Cause / Trade-off
+1. **CSV Persistence Loses In-Memory Dtypes:** Calling `pd.to_datetime()` in a cleaning script converts `signup_date` in memory, but `df.to_csv()` serializes plain text and `DataProfiler` reloads CSVs via `pd.read_csv()`, where date strings always come back as `str`.
+2. **Autoregressive Pydantic Field Ordering:** Placing `passed: bool` *before* `feedback: str` in `ReviewerVerdict` forced the LLM to commit to `False` before reasoning through the metrics.
+3. **Unchecked LLM `already_clean` Flag:** `reviewer_plan_node` trusted `decision.already_clean` without cross-checking deterministic `DatasetProfile` metrics.
+
+### The Solution
+1. Updated `2_type_recovery` rules and eval gate in `agents/cleaning_squad.py` to standardize dates as ISO `'YYYY-MM-DD'` strings via `pd.to_datetime` without rejecting `str` dtype on CSV reload.
+2. Reordered `ReviewerVerdict` (`feedback` before `passed`) and `ReviewerDirective` (`directive` before `already_clean`) so reasoning precedes boolean commitment.
+3. Added `_deterministic_step_blockers()` to deterministically block false `already_clean=True` in `reviewer_plan_node` and false `passed=True` in `reviewer_eval_node` whenever `DataProfiler` metrics prove a gate is still unmet.
+
+---
+
+## Challenge 6: Fixed-Sampling `UserWarning` Spam, Eval Blindness & Cross-Step Feedback Bleed
+
+### The Bug / Challenge
+During the first end-to-end Google AI Studio run (`tryMyCSV.py` -> `run_20261211_122232`):
+1. `langchain_google_genai` emitted `UserWarning: Model 'gemini-3.5-flash-lite' uses fixed sampling defaults; the sampling parameter(s) temperature will be ignored.` on every node call (~20+ times, looking like an infinite loop while the graph iterated).
+2. Step `5_missing_values` hit `skipped_max_retries` (`3` retries), and its rejection feedback (`"The constant column 'plan_status' was not removed..."`) leaked into Step `6_outlier_sanity`, causing Step 6 Attempt 1 to drop `plan_status` and then get rejected by Step 6 Eval for doing so.
+3. `reviewer_eval_node` rejected Step 5 for increasing columns from `8` to `9` via `{col}_is_missing` indicators even though Step 5's own rules required them.
+
+### The Root Cause / Trade-off
+1. `gemini-3.5-*` and `gemini-4-*` models reject/ignore custom `temperature` values in `langchain-google-genai`, so passing `temperature=0.0` in `_get_llm()` triggered a warning on every single node invocation.
+2. `reviewer_plan_node` did not reset `reviewer_feedback`, `execution_error`, or `generated_code` when advancing to a new `next_step_id`, so stale feedback from a skipped step polluted the next step's planner and coder prompts.
+3. `reviewer_eval_node` only received `eval_gate`, `before_profile`, `after_profile`, and `execution_stdout`—it never saw `step_spec['rules']` or `state['directive']`—and Step 5's `'unknown'` categorical fill conflicted with `DataProfiler.SENTINEL_STRINGS`.
+
+### The Solution
+Updated `agents/cleaning_squad.py`:
+1. In `_get_llm()`, omitted `temperature` when `DEFAULT_MODEL` starts with `gemini-3.5` or `gemini-4`.
+2. In `reviewer_plan_node()`, detected `is_new_step = next_step_id != state.get("current_step")` and cleared `reviewer_feedback`, `execution_error`, and `generated_code` on step transitions.
+3. In `reviewer_eval_node()`, included `step_spec['rules']` and `state['directive']` in the audit prompt, and updated `5_missing_values` rules/eval gate to clarify indicator column additions and impute with mode or `'missing'` instead of `'unknown'`.
+
+---
+
+## Challenge 5: GCP Vertex AI Trial Gate vs. Google AI Studio Pivot
+
+### The Bug / Challenge
+Running `cleaning_squad.py` against GCP Vertex AI hit two consecutive roadblocks on the un-upgraded GCP Free Trial (`eminent-tesla-472406-k1`):
+1. `gemini-2.5-*` models returned `404` after retirement.
+2. `gemini-3.5-flash-lite` returned `403` (`"Access requires an eligible paid billing account"`).
+
+### The Root Cause / Trade-off
+In `langchain-google-genai` 4.x (backed by the unified `google-genai` SDK), the same `ChatGoogleGenerativeAI` class routes either to Vertex AI (requiring GCP IAM/billing and `GOOGLE_GENAI_USE_VERTEXAI=true`) or to the Gemini Developer API (Google AI Studio, authenticated solely via `GOOGLE_API_KEY`). Google AI Studio provides a Free Tier for both `gemini-3.5-flash-lite` and `gemini-4-hydrogen` with full structured output support, avoiding GCP billing friction during prototyping.
+
+### The Solution
+Scrapped the GCP Vertex AI configuration (`USE_VERTEXAI`, `GCP_PROJECT_ID`, `GCP_LOCATION`) in `core/config.py` and the `vertexai=True` branch in `agents/cleaning_squad.py` (`_get_llm`), added `os.environ.pop("GOOGLE_GENAI_USE_VERTEXAI", None)` so stray shell env vars cannot redirect the `google-genai` SDK back to Vertex AI, and standardized on `GOOGLE_API_KEY` with `DEFAULT_MODEL = "gemini-3.5-flash-lite"`.
+
+---
+
 ## Challenge 4: `ValueError: contents are required.` in `langchain-google-genai` / `google-genai` SDK
 
 ### The Bug / Challenge

@@ -3,7 +3,7 @@ import shutil
 import pandas as pd
 from core.config import AppConfig
 from core.profiler import DataProfiler
-from agents.cleaning_squad import CLEANING_CHECKLIST, build_cleaning_squad_graph
+from agents.cleaning_squad import CLEANING_CHECKLIST, run_cleaning_squad_stream
 
 
 def create_messy_dataset(path: str):
@@ -34,7 +34,6 @@ def main():
     print("\n=== INITIAL RAW DATASET X-RAY ===")
     print(DataProfiler.profile(raw_path).to_markdown())
 
-    graph = build_cleaning_squad_graph()
     initial_state = {
         "messages": [],
         "raw_data_path": raw_path,
@@ -55,11 +54,8 @@ def main():
         "approved_scripts": [],
     }
 
-    print("\n=== RUNNING AUTONOMOUS CLEANING SQUAD ===")
-    final_state = graph.invoke(initial_state, config={"recursion_limit": 60})
-
-    for msg in final_state["messages"]:
-        print(msg.content)
+    print("\n=== RUNNING AUTONOMOUS CLEANING SQUAD (LIVE) ===")
+    final_state = run_cleaning_squad_stream(initial_state, recursion_limit=60)
 
     print("\n=== FINAL CHECKLIST STATUS ===")
     for step_id, status in final_state["checklist"].items():

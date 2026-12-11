@@ -12,7 +12,7 @@ from langsmith import traceable
 
 from core.config import AppConfig
 from core.executor import CodeExecutor
-from core.profiler import DataProfiler
+from core.profiler import DataProfiler, DatasetProfile
 
 
 # ---------------------------------------------------------------------------
@@ -36,12 +36,14 @@ CLEANING_CHECKLIST: List[Dict[str, str]] = [
         "id": "2_type_recovery",
         "title": "Data Type Recovery & Parsing",
         "rules": (
-            "1. Parse numeric strings containing currency symbols ($, €, ₹), commas, or % into float64/int64.\n"
-            "2. Standardize boolean-like columns ('Yes'/'No', 'True'/'False') consistently.\n"
-            "3. Parse date/time string columns with pd.to_datetime where appropriate."
+            "1. Parse numeric strings containing currency symbols ($, €, ₹), commas, or % into float64/int64 (divide % columns by 100).\n"
+            "2. Standardize boolean-like columns ('Yes'/'No', 'True'/'False', 'true'/'false') consistently (e.g. 'yes'/'no' or True/False).\n"
+            "3. Parse date/time string columns with pd.to_datetime and format valid dates as ISO 'YYYY-MM-DD' strings "
+            "(CSV files reload ISO dates as 'str', which is expected)."
         ),
         "eval_gate": (
             "Num-Str (numeric_string_suspects) == 0 on numeric columns; "
+            "boolean-like variants unified; dates formatted cleanly as ISO 'YYYY-MM-DD' strings (do NOT reject date columns for having 'str' dtype after CSV reload); "
             "no silent wipeout where >10% of valid values become NaN from blind coercion."
         ),
     },
@@ -68,11 +70,14 @@ CLEANING_CHECKLIST: List[Dict[str, str]] = [
         "title": "Missing Value Triage & Zero-Variance Pruning",
         "rules": (
             "1. If target_column is specified and has NaNs, DROP those rows (never impute target labels).\n"
-            "2. Drop constant (zero-variance) columns and columns with >60% missing values.\n"
-            "3. For remaining features: add a binary '{col}_is_missing' indicator if 5%-60% null.\n"
-            "4. Impute numeric with median (if |skew| > 1.0) else mean; impute categorical with 'unknown' or mode."
+            "2. Drop all CONSTANT (zero-variance, nunique <= 1) columns and columns with >60% missing values.\n"
+            "3. For remaining features: add a binary '{col}_is_missing' indicator BEFORE imputing if 5%-60% null.\n"
+            "4. Impute numeric with median (if |skew| > 1.0) else mean; impute categorical with mode or 'missing' (avoid 'unknown', which profiler flags as a sentinel)."
         ),
-        "eval_gate": "Total Missing Cells == 0; zero CONSTANT columns remain; target column has 0 nulls.",
+        "eval_gate": (
+            "Total Missing Cells == 0; zero CONSTANT columns remain; target column has 0 nulls; "
+            "column count increase from requested '{col}_is_missing' indicators is expected."
+        ),
     },
     {
         "id": "6_outlier_sanity",
@@ -119,11 +124,11 @@ class CleaningSquadState(TypedDict):
 # 3. Pydantic Structured Outputs for Deterministic Control Flow
 # ---------------------------------------------------------------------------
 class ReviewerDirective(BaseModel):
+    directive: str = Field(
+        description="Concrete, actionable Pandas data-cleaning instructions for the Coder Agent to execute this step (or 'None' if already clean)."
+    )
     already_clean: bool = Field(
         description="True ONLY if the current Dataset X-Ray proves this checklist step already satisfies its eval gate and needs zero code changes."
-    )
-    directive: str = Field(
-        description="Concrete, actionable Pandas data-cleaning instructions for the Coder Agent to execute this step."
     )
 
 
@@ -133,22 +138,59 @@ class CoderOutput(BaseModel):
 
 
 class ReviewerVerdict(BaseModel):
-    passed: bool = Field(description="True if After-Profile strictly satisfies the step's eval gate without breaking data integrity.")
-    feedback: str = Field(description="Concise justification if passed, or exact fix instructions if rejected.")
+    feedback: str = Field(description="Step-by-step evaluation against the gate, concise justification if passed, or exact fix instructions if rejected.")
+    passed: bool = Field(description="True ONLY if After-Profile strictly satisfies the step's eval gate without breaking data integrity.")
 
 
-def _get_llm(temperature: float = 0.0) -> ChatGoogleGenerativeAI:
+def _get_llm(temperature: Optional[float] = 0.0) -> ChatGoogleGenerativeAI:
+    """Initialize ChatGoogleGenerativeAI against Google AI Studio (Gemini Developer API)."""
     AppConfig.validate()
-    if AppConfig.USE_VERTEXAI:
-        return ChatGoogleGenerativeAI(
-            model=AppConfig.DEFAULT_MODEL,
-            temperature=temperature,
-            vertexai=True,
-            project=AppConfig.GCP_PROJECT_ID,
-            location=AppConfig.GCP_LOCATION,
-        )
+    # Ensure leftover GCP Vertex AI env vars do not hijack the unified google-genai SDK.
+    os.environ.pop("GOOGLE_GENAI_USE_VERTEXAI", None)
     os.environ["GOOGLE_API_KEY"] = AppConfig.GOOGLE_API_KEY
-    return ChatGoogleGenerativeAI(model=AppConfig.DEFAULT_MODEL, temperature=temperature)
+    kwargs = {"model": AppConfig.DEFAULT_MODEL}
+    # Gemini 3.5+ / 4 models use fixed sampling defaults and emit UserWarnings if temperature is passed.
+    if temperature is not None and not AppConfig.DEFAULT_MODEL.startswith(("gemini-3.5", "gemini-4")):
+        kwargs["temperature"] = temperature
+    return ChatGoogleGenerativeAI(**kwargs)
+
+
+def _deterministic_step_blockers(
+    step_id: str,
+    profile: DatasetProfile,
+    target_column: Optional[str],
+) -> Optional[str]:
+    """Return a concrete failure reason if DataProfiler proves a checklist step is not clean."""
+    if step_id == "1_structural_hygiene":
+        unnamed = [c.name for c in profile.columns if c.is_unnamed]
+        sentinels = [c.name for c in profile.columns if c.sentinel_hits > 0]
+        empty = [c.name for c in profile.columns if c.null_pct >= 100.0]
+        if unnamed or sentinels or empty:
+            return (
+                f"Structural issues remain (unnamed={unnamed}, "
+                f"sentinel_cols={sentinels}, empty_cols={empty})."
+            )
+    elif step_id == "2_type_recovery":
+        num_str = [c.name for c in profile.columns if c.numeric_string_suspects > 0]
+        if num_str:
+            return f"Numeric-string suspects still remain in columns: {num_str}."
+    elif step_id == "3_string_normalization":
+        ws_cols = [c.name for c in profile.columns if c.whitespace_hits > 0]
+        if ws_cols:
+            return f"Whitespace issues still remain in columns: {ws_cols}."
+    elif step_id == "4_deduplication":
+        if profile.duplicate_rows > 0:
+            return f"Dataset still has {profile.duplicate_rows} exact duplicate row(s)."
+    elif step_id == "5_missing_values":
+        const_cols = [
+            c.name for c in profile.columns if c.is_constant and c.name != target_column
+        ]
+        if profile.total_missing_cells > 0 or const_cols:
+            return (
+                f"Missing/constant gate unmet (total_missing_cells={profile.total_missing_cells}, "
+                f"constant_cols={const_cols})."
+            )
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -161,8 +203,9 @@ def reviewer_plan_node(state: CleaningSquadState) -> dict:
     step_attempts = dict(state["step_attempts"])
     max_retries = state["max_retries"]
 
-    # Refresh the current dataset profile if not yet loaded
-    before_profile = state.get("before_profile") or DataProfiler.profile(state["last_approved_path"]).to_markdown()
+    # Always inspect the latest approved snapshot deterministically so guards have fresh metrics
+    profile_obj = DataProfiler.profile(state["last_approved_path"])
+    before_profile = state.get("before_profile") or profile_obj.to_markdown()
 
     # Find the next pending step in strict sequential order
     next_step_id = None
@@ -180,8 +223,14 @@ def reviewer_plan_node(state: CleaningSquadState) -> dict:
             "checklist": checklist,
             "current_step": "done",
             "before_profile": before_profile,
+            "reviewer_feedback": "",
+            "execution_error": None,
             "messages": [AIMessage(content="[Lead Reviewer] All checklist items completed.")],
         }
+
+    # Clear stale feedback/code/errors whenever transitioning to a new checklist step.
+    is_new_step = next_step_id != state.get("current_step")
+    prior_feedback = "" if is_new_step else (state.get("reviewer_feedback") or "")
 
     step_spec = CHECKLIST_BY_ID[next_step_id]
     llm = _get_llm(temperature=0.0).with_structured_output(ReviewerDirective)
@@ -197,30 +246,44 @@ def reviewer_plan_node(state: CleaningSquadState) -> dict:
         f"### Step Rules:\n{step_spec['rules']}\n\n"
         f"### Evaluation Gate:\n{step_spec['eval_gate']}\n\n"
         f"### Current Dataset X-Ray:\n{before_profile}\n\n"
-        f"### Previous Rejection Feedback (if retrying):\n{state.get('reviewer_feedback') or 'None'}"
+        f"### Previous Rejection Feedback (if retrying):\n{prior_feedback or 'None'}"
     )
     decision: ReviewerDirective = llm.invoke([
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt),
     ])
 
-    if decision.already_clean:
+    blocker = _deterministic_step_blockers(
+        next_step_id, profile_obj, state.get("target_column")
+    )
+    if decision.already_clean and blocker is None:
         checklist[next_step_id] = "passed"
         return {
             "checklist": checklist,
             "current_step": next_step_id,
             "before_profile": before_profile,
             "reviewer_feedback": "",
+            "execution_error": None,
+            "generated_code": "",
             "directive": "ALREADY_CLEAN",
             "messages": [AIMessage(content=f"[Lead Reviewer] Step '{next_step_id}' already clean -> PASSED.")],
         }
+
+    directive_text = decision.directive
+    if decision.already_clean and blocker is not None:
+        directive_text = (
+            f"{blocker} Follow all Step Rules strictly:\n{step_spec['rules']}"
+        )
 
     return {
         "checklist": checklist,
         "current_step": next_step_id,
         "before_profile": before_profile,
-        "directive": decision.directive,
-        "messages": [AIMessage(content=f"[Lead Reviewer] Assigned '{next_step_id}': {decision.directive}")],
+        "reviewer_feedback": prior_feedback,
+        "execution_error": None if is_new_step else state.get("execution_error"),
+        "generated_code": "" if is_new_step else state.get("generated_code", ""),
+        "directive": directive_text,
+        "messages": [AIMessage(content=f"[Lead Reviewer] Assigned '{next_step_id}': {directive_text}")],
     }
 
 
@@ -312,11 +375,14 @@ def reviewer_eval_node(state: CleaningSquadState) -> dict:
 
     system_prompt = (
         "You are the Lead Data Scientist auditing a data cleaning step. "
-        "Compare BEFORE vs AFTER carefully and determine if the script satisfied "
-        "the Evaluation Gate without accidental data destruction."
+        "Compare BEFORE vs AFTER carefully against the Step Rules, Issued Directive, and Evaluation Gate "
+        "to determine if the script succeeded without accidental data destruction. "
+        "Do not penalize column additions or removals that the Step Rules and Issued Directive explicitly requested."
     )
     user_prompt = (
         f"Step: '{step_spec['title']}'\n"
+        f"### Step Rules:\n{step_spec['rules']}\n\n"
+        f"### Issued Directive:\n{state['directive']}\n\n"
         f"### Evaluation Gate:\n{step_spec['eval_gate']}\n\n"
         f"### BEFORE X-Ray:\n{state['before_profile']}\n\n"
         f"### AFTER X-Ray:\n{state['after_profile']}\n\n"
@@ -330,7 +396,11 @@ def reviewer_eval_node(state: CleaningSquadState) -> dict:
     checklist = dict(state["checklist"])
     step_attempts = dict(state["step_attempts"])
 
-    if verdict.passed:
+    candidate_profile = DataProfiler.profile(state["candidate_path"])
+    blocker = _deterministic_step_blockers(
+        step_id, candidate_profile, state.get("target_column")
+    )
+    if verdict.passed and blocker is None:
         # Promote candidate snapshot -> last_approved_path
         shutil.copyfile(state["candidate_path"], state["last_approved_path"])
         checklist[step_id] = "passed"
@@ -342,12 +412,13 @@ def reviewer_eval_node(state: CleaningSquadState) -> dict:
             "messages": [AIMessage(content=f"[Lead Reviewer] Step '{step_id}' PASSED: {verdict.feedback}")],
         }
 
+    rejection_feedback = verdict.feedback if not verdict.passed else blocker
     # Rejected: keep last_approved_path untouched and increment retry counter
     step_attempts[step_id] = step_attempts.get(step_id, 0) + 1
     return {
         "step_attempts": step_attempts,
-        "reviewer_feedback": verdict.feedback,
-        "messages": [AIMessage(content=f"[Lead Reviewer] Step '{step_id}' REJECTED (attempt {step_attempts[step_id]}): {verdict.feedback}")],
+        "reviewer_feedback": rejection_feedback,
+        "messages": [AIMessage(content=f"[Lead Reviewer] Step '{step_id}' REJECTED (attempt {step_attempts[step_id]}): {rejection_feedback}")],
     }
 
 
@@ -390,3 +461,37 @@ def build_cleaning_squad_graph():
     builder.add_edge("reviewer_eval", "reviewer_plan")
 
     return builder.compile()
+
+
+def run_cleaning_squad_stream(
+    initial_state: CleaningSquadState,
+    recursion_limit: int = 60,
+) -> Dict[str, object]:
+    """Stream Cleaning Squad node updates to stdout in real time and return summary state."""
+    graph = build_cleaning_squad_graph()
+    final_checklist = dict(initial_state["checklist"])
+    final_attempts = dict(initial_state["step_attempts"])
+    approved_scripts: List[str] = list(initial_state.get("approved_scripts", []))
+
+    for chunk in graph.stream(
+        initial_state,
+        config={"recursion_limit": recursion_limit},
+        stream_mode="updates",
+    ):
+        for update in chunk.values():
+            if not isinstance(update, dict):
+                continue
+            for msg in update.get("messages", []):
+                print(msg.content, flush=True)
+            if "checklist" in update:
+                final_checklist = update["checklist"]
+            if "step_attempts" in update:
+                final_attempts = update["step_attempts"]
+            if "approved_scripts" in update:
+                approved_scripts.extend(update["approved_scripts"])
+
+    return {
+        "checklist": final_checklist,
+        "step_attempts": final_attempts,
+        "approved_scripts": approved_scripts,
+    }
